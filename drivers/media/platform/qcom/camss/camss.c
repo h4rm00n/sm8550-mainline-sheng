@@ -4800,13 +4800,11 @@ static int camss_parse_ports(struct camss *camss)
 	int ret;
 
 	for (ep = fwnode_graph_get_next_endpoint(fwnode, NULL); ep;
-	     ep = fwnode_graph_get_next_endpoint(fwnode, NULL)) {
+	     ep = fwnode_graph_get_next_endpoint(fwnode, ep)) {
 		struct camss_async_subdev *csd;
 
-		if (!fwnode_device_is_available(ep)) {
-			fwnode_handle_put(ep);
+		if (!fwnode_device_is_available(ep))
 			continue;
-		}
 
 		if (camss->legacy_phy) {
 			csd = v4l2_async_nf_add_fwnode_remote(&camss->notifier, ep,
@@ -4815,31 +4813,23 @@ static int camss_parse_ports(struct camss *camss)
 			struct fwnode_handle *phy_out, *phy_node, *phy_in, *sensor_ep;
 
 			phy_out = fwnode_graph_get_remote_endpoint(ep);
-			if (!phy_out) {
-				fwnode_handle_put(ep);
+			if (!phy_out)
 				continue;
-			}
 
 			phy_node = fwnode_graph_get_port_parent(phy_out);
 			fwnode_handle_put(phy_out);
-			if (!phy_node) {
-				fwnode_handle_put(ep);
+			if (!phy_node)
 				continue;
-			}
 
 			phy_in = fwnode_graph_get_endpoint_by_id(phy_node, 0, 0, 0);
 			fwnode_handle_put(phy_node);
-			if (!phy_in) {
-				fwnode_handle_put(ep);
+			if (!phy_in)
 				continue;
-			}
 
 			sensor_ep = fwnode_graph_get_remote_endpoint(phy_in);
 			fwnode_handle_put(phy_in);
-			if (!sensor_ep) {
-				fwnode_handle_put(ep);
+			if (!sensor_ep)
 				continue;
-			}
 
 			csd = v4l2_async_nf_add_fwnode(&camss->notifier, sensor_ep,
 						struct camss_async_subdev);
