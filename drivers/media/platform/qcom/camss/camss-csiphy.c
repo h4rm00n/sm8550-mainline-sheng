@@ -592,7 +592,6 @@ static int csiphy_get_format(struct v4l2_subdev *sd,
  * Return -EINVAL or zero on success
  */
 static int csiphy_set_format(struct v4l2_subdev *sd,
-			     const struct v4l2_subdev_client_info *ci,
 			     struct v4l2_subdev_state *sd_state,
 			     struct v4l2_subdev_format *fmt)
 {
@@ -645,7 +644,7 @@ static int csiphy_init_formats(struct v4l2_subdev *sd,
 		}
 	};
 
-	return csiphy_set_format(sd, NULL, fh ? fh->state : NULL, &format);
+	return csiphy_set_format(sd, fh ? fh->state : NULL, &format);
 }
 
 static bool __printf(2, 3)
@@ -828,12 +827,17 @@ int msm_csiphy_subdev_init(struct camss *camss, u8 port)
 		return 0;
 	}
 
-	csiphy->phy = devm_phy_get_by_of_node(dev, remote);
-	of_node_put(remote);
-	if (IS_ERR(csiphy->phy)) {
-		ret = PTR_ERR(csiphy->phy);
-		goto done;
+	if (camss->legacy_phy) {
+		csiphy->phy = NULL;
+	} else {
+		csiphy->phy = devm_of_phy_get(dev, remote, NULL);
+		if (IS_ERR(csiphy->phy)) {
+			ret = PTR_ERR(csiphy->phy);
+			of_node_put(remote);
+			goto done;
+		}
 	}
+	of_node_put(remote);
 
 	csiphy->camss = camss;
 	csiphy->id = res->csiphy.id;
@@ -971,7 +975,7 @@ int msm_csiphy_register_entity(struct csiphy_device *csiphy,
 		goto media_entity_err;
 	}
 
-	if (!IS_ERR(csiphy->phy)) {
+	if (!IS_ERR_OR_NULL(csiphy->phy)) {
 		ret = phy_init(csiphy->phy);
 		if (ret) {
 			dev_err(dev, "%s init fail %d\n", csiphy->name, ret);
@@ -993,7 +997,7 @@ media_entity_err:
  */
 void msm_csiphy_unregister_entity(struct csiphy_device *csiphy)
 {
-	if (!IS_ERR(csiphy->phy))
+	if (!IS_ERR_OR_NULL(csiphy->phy))
 		phy_exit(csiphy->phy);
 	v4l2_device_unregister_subdev(&csiphy->subdev);
 	media_entity_cleanup(&csiphy->subdev.entity);
