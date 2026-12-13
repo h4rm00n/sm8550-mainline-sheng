@@ -1359,12 +1359,13 @@ static bool vfe_check_clock_levels(struct camss_clock *clock)
  * vfe_pix_ppc - Pixels the pixel path consumes per VFE clock
  * @vfe: VFE device
  *
- * The VFE 4.x and TFE pixel paths take one pixel per clock, the SM8650 IFE
- * pixel path two.
+ * The VFE 4.x and TFE pixel paths take one pixel per clock, the SM8550 and
+ * SM8650 IFE pixel paths two.
  */
 static u32 vfe_pix_ppc(struct vfe_device *vfe)
 {
 	switch (vfe->camss->res->version) {
+	case CAMSS_8550:
 	case CAMSS_8650:
 		return 2;
 	default:
@@ -2550,14 +2551,16 @@ static int vfe_bpl_align_rdi(struct vfe_device *vfe)
  *
  * A line-based video node caps its buffer at CAMSS_FRAME_MAX_HEIGHT_PIX lines,
  * counting every plane's lines together. That fits the VFE 4.x and TFE pixel
- * outputs. The SM8650 IFE writes luma and chroma through separate write
- * masters, each programmed with its own height, so the cap does not apply.
+ * outputs. The SM8550 and SM8650 IFE write luma and chroma through separate
+ * write masters, each programmed with its own height, so the cap does not
+ * apply.
  *
  * Return true if the pixel path's video node is line based
  */
 static bool vfe_pix_line_based(struct vfe_device *vfe)
 {
 	switch (vfe->camss->res->version) {
+	case CAMSS_8550:
 	case CAMSS_8650:
 		return false;
 	default:
