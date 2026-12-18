@@ -608,6 +608,14 @@ static int video_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 	for (i = 0; i < video->nformats; i++) {
 		if (mcode != 0 && video->formats[i].code != mcode)
 			continue;
+		/*
+		 * The hardware pixel path only programs the IFE pixel pipe for
+		 * NV12; advertising NV21/NV16/etc. makes apps select a format
+		 * whose PP configuration never runs (no frames).
+		 */
+		if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
+		    video->formats[i].pixelformat != V4L2_PIX_FMT_NV12)
+			continue;
 
 		for (j = 0; j < i; j++) {
 			if (mcode != 0 && video->formats[j].code != mcode)
@@ -653,6 +661,10 @@ static int video_enum_framesizes(struct file *file, void *fh,
 	}
 
 	if (i == video->nformats)
+		return -EINVAL;
+
+	if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
+	    fsize->pixel_format != V4L2_PIX_FMT_NV12)
 		return -EINVAL;
 
 	/*
@@ -867,6 +879,9 @@ static int __video_try_fmt_single(struct camss_video *video,
 	};
 	int ret;
 
+	if (pix->pixelformat != V4L2_PIX_FMT_NV12)
+		return -EINVAL;
+
 	/* Reject formats that the current upstream mbus code cannot convert to. */
 	sd_fmt.fmt.pix_mp.pixelformat = pix->pixelformat;
 	ret = video_get_subdev_format(video, &sd_fmt);
@@ -927,6 +942,32 @@ static int video_s_fmt_single(struct file *file, void *fh,
 	return 0;
 }
 
+static int video_enum_frameintervals(struct file *file, void *fh,
+				     struct v4l2_frmivalenum *fival)
+{
+	struct camss_video *video = video_drvdata(file);
+	int i;
+
+	if (fival->index)
+		return -EINVAL;
+	if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE &&
+	    fival->pixel_format != V4L2_PIX_FMT_NV12)
+		return -EINVAL;
+
+	for (i = 0; i < video->nformats; i++)
+		if (video->formats[i].pixelformat == fival->pixel_format)
+			break;
+	if (i == video->nformats)
+		return -EINVAL;
+
+	/* Qt Multimedia's V4L2 camera enumerator requires frame intervals. */
+	fival->type = V4L2_FRMIVAL_TYPE_DISCRETE;
+	fival->discrete.numerator = 1;
+	fival->discrete.denominator = 30;
+
+	return 0;
+}
+
 static int video_enum_input(struct file *file, void *fh,
 			    struct v4l2_input *input)
 {
@@ -955,6 +996,7 @@ static const struct v4l2_ioctl_ops msm_vid_ioctl_ops = {
 	.vidioc_querycap		= video_querycap,
 	.vidioc_enum_fmt_vid_cap	= video_enum_fmt,
 	.vidioc_enum_framesizes		= video_enum_framesizes,
+	.vidioc_enum_frameintervals	= video_enum_frameintervals,
 	.vidioc_g_fmt_vid_cap_mplane	= video_g_fmt,
 	.vidioc_s_fmt_vid_cap_mplane	= video_s_fmt,
 	.vidioc_try_fmt_vid_cap_mplane	= video_try_fmt,
@@ -976,6 +1018,7 @@ static const struct v4l2_ioctl_ops msm_vid_single_ioctl_ops = {
 	.vidioc_querycap		= video_querycap,
 	.vidioc_enum_fmt_vid_cap	= video_enum_fmt,
 	.vidioc_enum_framesizes		= video_enum_framesizes,
+	.vidioc_enum_frameintervals	= video_enum_frameintervals,
 	.vidioc_g_fmt_vid_cap		= video_g_fmt_single,
 	.vidioc_s_fmt_vid_cap		= video_s_fmt_single,
 	.vidioc_try_fmt_vid_cap		= video_try_fmt_single,
