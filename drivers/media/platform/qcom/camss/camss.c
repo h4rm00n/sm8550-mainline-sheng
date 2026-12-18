@@ -4842,9 +4842,10 @@ static int camss_parse_ports(struct camss *camss)
 		}
 
 		ret = camss_parse_endpoint_node(dev, ep, csd, lane_base);
-		fwnode_handle_put(ep);
-		if (ret < 0)
+		if (ret < 0) {
+			fwnode_handle_put(ep);
 			return ret;
+		}
 	}
 
 	return 0;
