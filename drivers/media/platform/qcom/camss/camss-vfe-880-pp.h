@@ -8,7 +8,9 @@ struct vfe_device;
 
 /* What differs between the IFEs that run this pixel pipe */
 struct vfe_pp_desc {
-	u32 wb_gain;	/* WB gain register value for full scale */
+	u32 wb_gain_g;	/* WB gain register values: green, blue, red (CFG_0/1/2) */
+	u32 wb_gain_b;
+	u32 wb_gain_r;
 	bool demux_bls;	/* subtract the black level in demux + BLS */
 };
 

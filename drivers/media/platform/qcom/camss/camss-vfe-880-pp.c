@@ -325,15 +325,23 @@ static void vfe_setup_chroma_downscale_nv12(struct vfe_device *vfe, u32 w, u32 h
 	writel_relaxed(0x00000000, vfe->base + IFE_DOWNSCALE_MN_C_VID_OUT_DOWNSCALE_MN_C_V_PHASE_CFG);
 }
 
-/* IFE 780: Q10 gain held in bits 31:17, its demosaic needs the black level gone */
+/*
+ * IFE 780: Q10 gain held in bits 31:17, its demosaic needs the black level gone.
+ * No AWB engine here, so the per-channel gains are fixed; ov32d40 under white
+ * LED light measures R/G = 1.20 and B/G = 1.14, which removes the green cast.
+ */
 const struct vfe_pp_desc vfe_pp_desc_780 = {
-	.wb_gain = 0x400 << 17,
+	.wb_gain_g = 0x400 << 17,	/* 1.00 */
+	.wb_gain_b = 0x48f << 17,	/* 1.14 */
+	.wb_gain_r = 0x4cd << 17,	/* 1.20 */
 	.demux_bls = true,
 };
 
 /* IFE 880: Q10 gain of 4.0 */
 const struct vfe_pp_desc vfe_pp_desc_880 = {
-	.wb_gain = 0x00001000,
+	.wb_gain_g = 0x00001000,
+	.wb_gain_b = 0x00001000,
+	.wb_gain_r = 0x00001000,
 };
 
 /* 12 bit black level subtracted ahead of demosaic, 42 at 10 bit */
@@ -394,9 +402,9 @@ static void vfe_setup_demosaic(struct vfe_device *vfe, const struct vfe_pp_desc 
 	writel_relaxed(0x00000040, vfe->base + IFE_DEMOSAIC_INTERP_CLASSIFIER_CFG_0);
 	writel_relaxed(0x00000066, vfe->base + IFE_DEMOSAIC_INTERP_CLASSIFIER_CFG_1);
 	writel_relaxed(0x00000001, vfe->base + IFE_WB_GAIN_MODULE_CFG);
-	writel_relaxed(desc->wb_gain, vfe->base + IFE_WB_GAIN_WB_CFG_0);
-	writel_relaxed(desc->wb_gain, vfe->base + IFE_WB_GAIN_WB_CFG_1);
-	writel_relaxed(desc->wb_gain, vfe->base + IFE_WB_GAIN_WB_CFG_2);
+	writel_relaxed(desc->wb_gain_g, vfe->base + IFE_WB_GAIN_WB_CFG_0);
+	writel_relaxed(desc->wb_gain_b, vfe->base + IFE_WB_GAIN_WB_CFG_1);
+	writel_relaxed(desc->wb_gain_r, vfe->base + IFE_WB_GAIN_WB_CFG_2);
 	writel_relaxed(0x00000000, vfe->base + IFE_WB_GAIN_WB_OFFSET_CFG_0);
 	writel_relaxed(0x00000000, vfe->base + IFE_WB_GAIN_WB_OFFSET_CFG_1);
 	writel_relaxed(0x00000000, vfe->base + IFE_WB_GAIN_WB_OFFSET_CFG_2);
