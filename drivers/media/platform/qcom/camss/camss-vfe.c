@@ -2433,6 +2433,13 @@ int msm_vfe_subdev_init(struct camss *camss, struct vfe_device *vfe,
 		const struct camss_formats *f = l->is_pix ? res->vfe.formats_pix :
 							    res->vfe.formats_rdi;
 
+		/* Browsers and PipeWire only handle single-planar capture. Expose
+		 * the pixel path as single-plane; keep RDI raw Bayer nodes
+		 * multiplanar for libcamera.
+		 */
+		if (l->is_pix)
+			l->output[0].video_out.type = V4L2_BUF_TYPE_VIDEO_CAPTURE;
+
 		l->nformats = f->nformats;
 		l->formats = f->formats;
 	}

@@ -600,6 +600,30 @@ static int video_enum_framesizes(struct file *file, void *fh,
 	if (i == video->nformats)
 		return -EINVAL;
 
+	/*
+	 * A single-plane pixel path cannot scale independently of the sensor
+	 * and VFE pads configured through the media controller. Report the
+	 * one size the active pipeline produces so browsers request it
+	 * instead of guessing a size which would fail STREAMON.
+	 */
+	if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE) {
+		struct v4l2_format format = {
+			.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+		};
+		int ret;
+
+		format.fmt.pix_mp.pixelformat = fsize->pixel_format;
+		ret = video_get_subdev_format(video, &format);
+		if (ret < 0)
+			return ret;
+
+		fsize->type = V4L2_FRMSIZE_TYPE_DISCRETE;
+		fsize->discrete.width = format.fmt.pix_mp.width;
+		fsize->discrete.height = format.fmt.pix_mp.height;
+
+		return 0;
+	}
+
 	fsize->type = V4L2_FRMSIZE_TYPE_CONTINUOUS;
 	fsize->stepwise.min_width = CAMSS_FRAME_MIN_WIDTH;
 	fsize->stepwise.max_width = CAMSS_FRAME_MAX_WIDTH;
@@ -727,6 +751,109 @@ static int video_s_fmt(struct file *file, void *fh, struct v4l2_format *f)
 	return 0;
 }
 
+/* Single-planar aliases of the pixel path's internal multiplane format. */
+static void video_pix_mp_to_pix(const struct v4l2_pix_format_mplane *mp,
+				struct v4l2_pix_format *pix)
+{
+	pix->width = mp->width;
+	pix->height = mp->height;
+	pix->pixelformat = mp->pixelformat;
+	pix->field = mp->field;
+	pix->bytesperline = mp->plane_fmt[0].bytesperline;
+	pix->sizeimage = mp->plane_fmt[0].sizeimage;
+	pix->colorspace = mp->colorspace;
+	pix->ycbcr_enc = mp->ycbcr_enc;
+	pix->quantization = mp->quantization;
+	pix->xfer_func = mp->xfer_func;
+	pix->flags = mp->flags;
+}
+
+static void video_pix_to_pix_mp(const struct v4l2_pix_format *pix,
+				struct v4l2_pix_format_mplane *mp)
+{
+	memset(mp, 0, sizeof(*mp));
+	mp->width = pix->width;
+	mp->height = pix->height;
+	mp->pixelformat = pix->pixelformat;
+	mp->field = pix->field;
+	mp->colorspace = pix->colorspace;
+	mp->ycbcr_enc = pix->ycbcr_enc;
+	mp->quantization = pix->quantization;
+	mp->xfer_func = pix->xfer_func;
+	mp->flags = pix->flags;
+	mp->num_planes = 1;
+	mp->plane_fmt[0].bytesperline = pix->bytesperline;
+	mp->plane_fmt[0].sizeimage = pix->sizeimage;
+}
+
+static int video_g_fmt_single(struct file *file, void *fh,
+			      struct v4l2_format *f)
+{
+	struct camss_video *video = video_drvdata(file);
+
+	if (f->type != V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		return -EINVAL;
+
+	memset(&f->fmt.pix, 0, sizeof(f->fmt.pix));
+	video_pix_mp_to_pix(&video->active_fmt.fmt.pix_mp, &f->fmt.pix);
+
+	return 0;
+}
+
+static int __video_try_fmt_single(struct camss_video *video,
+				  struct v4l2_format *f)
+{
+	struct v4l2_pix_format *pix = &f->fmt.pix;
+	struct v4l2_format mp_fmt = {
+		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+	};
+	int ret;
+
+	video_pix_to_pix_mp(pix, &mp_fmt.fmt.pix_mp);
+
+	ret = __video_try_fmt(video, &mp_fmt);
+	if (ret < 0)
+		return ret;
+
+	video_pix_mp_to_pix(&mp_fmt.fmt.pix_mp, pix);
+
+	return 0;
+}
+
+static int video_try_fmt_single(struct file *file, void *fh,
+				struct v4l2_format *f)
+{
+	struct camss_video *video = video_drvdata(file);
+
+	return __video_try_fmt_single(video, f);
+}
+
+static int video_s_fmt_single(struct file *file, void *fh,
+			      struct v4l2_format *f)
+{
+	struct camss_video *video = video_drvdata(file);
+	struct v4l2_format mp_fmt = {
+		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+	};
+	int ret;
+
+	if (vb2_is_busy(&video->vb2_q))
+		return -EBUSY;
+
+	video_pix_to_pix_mp(&f->fmt.pix, &mp_fmt.fmt.pix_mp);
+
+	ret = __video_try_fmt(video, &mp_fmt);
+	if (ret < 0)
+		return ret;
+
+	video_pix_mp_to_pix(&mp_fmt.fmt.pix_mp, &f->fmt.pix);
+
+	video->active_fmt = mp_fmt;
+	video->active_fmt.type = video->type;
+
+	return 0;
+}
+
 static int video_enum_input(struct file *file, void *fh,
 			    struct v4l2_input *input)
 {
@@ -758,6 +885,27 @@ static const struct v4l2_ioctl_ops msm_vid_ioctl_ops = {
 	.vidioc_g_fmt_vid_cap_mplane	= video_g_fmt,
 	.vidioc_s_fmt_vid_cap_mplane	= video_s_fmt,
 	.vidioc_try_fmt_vid_cap_mplane	= video_try_fmt,
+	.vidioc_reqbufs			= vb2_ioctl_reqbufs,
+	.vidioc_querybuf		= vb2_ioctl_querybuf,
+	.vidioc_qbuf			= vb2_ioctl_qbuf,
+	.vidioc_expbuf			= vb2_ioctl_expbuf,
+	.vidioc_dqbuf			= vb2_ioctl_dqbuf,
+	.vidioc_create_bufs		= vb2_ioctl_create_bufs,
+	.vidioc_prepare_buf		= vb2_ioctl_prepare_buf,
+	.vidioc_streamon		= vb2_ioctl_streamon,
+	.vidioc_streamoff		= vb2_ioctl_streamoff,
+	.vidioc_enum_input		= video_enum_input,
+	.vidioc_g_input			= video_g_input,
+	.vidioc_s_input			= video_s_input,
+};
+
+static const struct v4l2_ioctl_ops msm_vid_single_ioctl_ops = {
+	.vidioc_querycap		= video_querycap,
+	.vidioc_enum_fmt_vid_cap	= video_enum_fmt,
+	.vidioc_enum_framesizes		= video_enum_framesizes,
+	.vidioc_g_fmt_vid_cap		= video_g_fmt_single,
+	.vidioc_s_fmt_vid_cap		= video_s_fmt_single,
+	.vidioc_try_fmt_vid_cap		= video_try_fmt_single,
 	.vidioc_reqbufs			= vb2_ioctl_reqbufs,
 	.vidioc_querybuf		= vb2_ioctl_querybuf,
 	.vidioc_qbuf			= vb2_ioctl_qbuf,
@@ -877,7 +1025,7 @@ static int msm_video_init_format(struct camss_video *video)
 {
 	int ret;
 	struct v4l2_format format = {
-		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+		.type = video->type,
 		.fmt.pix_mp = {
 			.width = 1920,
 			.height = 1080,
@@ -929,7 +1077,7 @@ int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,
 		q->ops = &msm_video_meta_vb2_q_ops;
 	else
 		q->ops = &msm_video_vb2_q_ops;
-	q->type = meta ? video->type : V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+	q->type = video->type;
 	q->io_modes = meta ? VB2_DMABUF | VB2_MMAP :
 			     VB2_DMABUF | VB2_MMAP | VB2_READ;
 	q->timestamp_flags = V4L2_BUF_FLAG_TIMESTAMP_MONOTONIC;
@@ -973,6 +1121,11 @@ int msm_video_register(struct camss_video *video, struct v4l2_device *v4l2_dev,
 		vdev->device_caps = V4L2_CAP_META_CAPTURE | V4L2_CAP_STREAMING |
 				    V4L2_CAP_IO_MC;
 		vdev->ioctl_ops = &msm_vid_meta_ioctl_ops;
+	} else if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE) {
+		vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE |
+				    V4L2_CAP_STREAMING | V4L2_CAP_READWRITE |
+				    V4L2_CAP_IO_MC;
+		vdev->ioctl_ops = &msm_vid_single_ioctl_ops;
 	} else {
 		vdev->device_caps = V4L2_CAP_VIDEO_CAPTURE_MPLANE |
 				    V4L2_CAP_STREAMING | V4L2_CAP_READWRITE |
