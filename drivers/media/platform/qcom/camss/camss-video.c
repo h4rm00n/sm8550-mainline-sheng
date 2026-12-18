@@ -151,6 +151,29 @@ static int video_get_subdev_format(struct camss_video *video,
 				    video_bpl_alignment(video, fi, fmt.format.height));
 }
 
+static int video_get_subdev_code(struct camss_video *video, u32 *code)
+{
+	struct v4l2_subdev *subdev;
+	struct v4l2_subdev_format fmt = {
+		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
+	};
+	u32 pad;
+	int ret;
+
+	subdev = video_remote_subdev(video, &pad);
+	if (!subdev)
+		return -EPIPE;
+
+	fmt.pad = pad;
+	ret = v4l2_subdev_call(subdev, pad, get_fmt, NULL, &fmt);
+	if (ret)
+		return ret;
+
+	*code = fmt.format.code;
+
+	return 0;
+}
+
 /* -----------------------------------------------------------------------------
  * Video queue operations
  */
@@ -519,8 +542,22 @@ static const struct vb2_ops msm_video_meta_out_vb2_q_ops = {
 static int video_querycap(struct file *file, void *fh,
 			  struct v4l2_capability *cap)
 {
+	struct camss_video *video = video_drvdata(file);
+
 	strscpy(cap->driver, "qcom-camss", sizeof(cap->driver));
 	strscpy(cap->card, "Qualcomm Camera Subsystem", sizeof(cap->card));
+
+	/*
+	 * All CAMSS video nodes share the same platform device bus_info.
+	 * Firefox/libwebrtc uses bus_info as the device unique id and then
+	 * opens the first /dev/videoN with a matching bus_info (cf.
+	 * VideoCaptureModuleV4L2::Init in libwebrtc). Without a unique
+	 * bus_info Firefox picks an RDI (multiplanar) node instead of this
+	 * single-planar pixel node and cannot start capture.
+	 */
+	if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE)
+		snprintf(cap->bus_info, sizeof(cap->bus_info),
+			 "platform:%s-pix", dev_name(video->camss->dev));
 
 	return 0;
 }
@@ -528,11 +565,29 @@ static int video_querycap(struct file *file, void *fh,
 static int video_enum_fmt(struct file *file, void *fh, struct v4l2_fmtdesc *f)
 {
 	struct camss_video *video = video_drvdata(file);
-	int i, j, k;
+	int i, j, k, ret;
 	u32 mcode = f->mbus_code;
 
 	if (f->type != video->type)
 		return -EINVAL;
+
+	/*
+	 * The single-planar pixel node can only produce formats converted
+	 * from the currently configured upstream mbus code. Firefox's
+	 * libwebrtc picks the first pixel format it finds in ENUM_FMT and
+	 * would otherwise select pass-through formats which cannot be
+	 * produced by the active pixel pipeline.
+	 */
+	if (video->type == V4L2_BUF_TYPE_VIDEO_CAPTURE) {
+		u32 active_code;
+
+		ret = video_get_subdev_code(video, &active_code);
+		if (ret < 0)
+			return ret;
+		if (mcode && mcode != active_code)
+			return -EINVAL;
+		mcode = active_code;
+	}
 
 	if (f->index >= video->nformats)
 		return -EINVAL;
@@ -807,7 +862,16 @@ static int __video_try_fmt_single(struct camss_video *video,
 	struct v4l2_format mp_fmt = {
 		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
 	};
+	struct v4l2_format sd_fmt = {
+		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
+	};
 	int ret;
+
+	/* Reject formats that the current upstream mbus code cannot convert to. */
+	sd_fmt.fmt.pix_mp.pixelformat = pix->pixelformat;
+	ret = video_get_subdev_format(video, &sd_fmt);
+	if (ret < 0)
+		return ret;
 
 	video_pix_to_pix_mp(pix, &mp_fmt.fmt.pix_mp);
 
@@ -832,24 +896,33 @@ static int video_s_fmt_single(struct file *file, void *fh,
 			      struct v4l2_format *f)
 {
 	struct camss_video *video = video_drvdata(file);
-	struct v4l2_format mp_fmt = {
-		.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE,
-	};
+	struct v4l2_format sd_fmt = {};
 	int ret;
 
 	if (vb2_is_busy(&video->vb2_q))
 		return -EBUSY;
 
-	video_pix_to_pix_mp(&f->fmt.pix, &mp_fmt.fmt.pix_mp);
-
-	ret = __video_try_fmt(video, &mp_fmt);
+	ret = __video_try_fmt_single(video, f);
 	if (ret < 0)
 		return ret;
 
-	video_pix_mp_to_pix(&mp_fmt.fmt.pix_mp, &f->fmt.pix);
+	/*
+	 * The pixel path cannot scale independently of the upstream sensor
+	 * and VFE pads. Resolve S_FMT to the active upstream format even if
+	 * the caller requested another size, and report the actual result.
+	 * Firefox/libwebrtc uses S_FMT's returned size as its configured
+	 * capture size, so it works with the full sensor resolution although
+	 * its capability probe only asks for sizes up to 1920x1080.
+	 */
+	sd_fmt.type = V4L2_BUF_TYPE_VIDEO_CAPTURE_MPLANE;
+	sd_fmt.fmt.pix_mp.pixelformat = f->fmt.pix.pixelformat;
+	ret = video_get_subdev_format(video, &sd_fmt);
+	if (ret < 0)
+		return ret;
 
-	video->active_fmt = mp_fmt;
+	video->active_fmt = sd_fmt;
 	video->active_fmt.type = video->type;
+	video_pix_mp_to_pix(&video->active_fmt.fmt.pix_mp, &f->fmt.pix);
 
 	return 0;
 }
