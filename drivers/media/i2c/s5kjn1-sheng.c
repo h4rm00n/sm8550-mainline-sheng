@@ -674,9 +674,9 @@ static const struct cci_reg_sequence s5kjn1_4080x3060_regs[] = {
 	{ CCI_REG16(0x0344), 0x0000 },
 	{ CCI_REG16(0x0346), 0x000c },
 	{ CCI_REG16(0x0348), 0x1fff },
-	{ CCI_REG16(0x034a), 0x1813 },
+	{ CCI_REG16(0x034a), 0x180b },
 	{ CCI_REG16(0x034c), 0x0ff0 },
-	{ CCI_REG16(0x034e), 0x0bf4 },
+	{ CCI_REG16(0x034e), 0x0bf0 },
 	{ CCI_REG16(0x0350), 0x0008 },
 	{ CCI_REG16(0x0352), 0x0008 },
 	{ CCI_REG16(0x0900), 0x0122 },
@@ -1315,12 +1315,12 @@ static const struct s5kjn1_mode supported_modes[] = {
 	/* 4:3 4k 30fps */
 	{
 		.width = 4080,
-		.height = 3060,
+		.height = 3056,
 		.crop = {
 			.left = S5KJN1_PIXEL_ARRAY_LEFT,
 			.top = 12 + S5KJN1_PIXEL_ARRAY_TOP,
 			.width = 4080 * 2,
-			.height = 3060 * 2,
+			.height = 3056 * 2,
 		},
 		.line_length = 5888,
 		.frame_length = 3164,
