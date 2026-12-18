@@ -68,6 +68,7 @@ typedef enum {
 #define		WM_VIR_FRM_EN			BIT(1)
 #define		WM_CFG_MODE			BIT(16)
 #define VFE_BUS_WM_IMAGE_ADDR(n)	(BUS_REG_BASE + 0x204 + (n) * 0x100)
+#define VFE_WM_ADDR_SHIFT		8
 #define VFE_BUS_WM_FRAME_INCR(n)	(BUS_REG_BASE + 0x208 + (n) * 0x100)
 #define VFE_BUS_WM_IMAGE_CFG_0(n)	(BUS_REG_BASE + 0x20c + (n) * 0x100)
 #define		WM_IMAGE_CFG_0_DEFAULT_WIDTH	(0xFFFF)
@@ -208,7 +209,7 @@ static void vfe_output_update(struct vfe_device *vfe, struct vfe_output *output,
 		else
 			addr = buf->addr[output->wm[i].plane];
 
-		writel(addr >> 8, vfe->base + VFE_BUS_WM_IMAGE_ADDR(wm));
+		writel(addr >> VFE_WM_ADDR_SHIFT, vfe->base + VFE_BUS_WM_IMAGE_ADDR(wm));
 
 		dev_dbg(vfe->camss->dev, "wm:%d, image buf addr:0x%x\n",
 			wm, addr);
@@ -378,6 +379,7 @@ static void vfe_subdev_init(struct device *dev, struct vfe_device *vfe)
 
 	/* Add YUV, DS4, DS16, stats and params descriptors */
 	vfe_add_yuv(&pix->output[0], VFE_WM_VIDEO_FULL_Y, VFE_WM_VIDEO_FULL_C, VFE_V3_COMP_GRP_0);
+	pix->output[0].video_out.plane_alignment = BIT(VFE_WM_ADDR_SHIFT);
 	vfe_add_ds(&pix->output[1], MSM_VFE_PAD_SRC_DS4, VFE_WM_VIDEO_DS_4, VFE_V3_COMP_GRP_0);
 	vfe_add_ds(&pix->output[2], MSM_VFE_PAD_SRC_DS16, VFE_WM_VIDEO_DS_16, VFE_V3_COMP_GRP_0);
 	vfe_add_stats(&pix->output[3], VFE_WM_STATS_AEC_BHIST, VFE_V3_COMP_GRP_4);

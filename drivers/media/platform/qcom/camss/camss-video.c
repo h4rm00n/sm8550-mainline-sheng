@@ -7,6 +7,8 @@
  * Copyright (c) 2013-2015, The Linux Foundation. All rights reserved.
  * Copyright (C) 2015-2018 Linaro Ltd.
  */
+#include <linux/gcd.h>
+#include <linux/lcm.h>
 #include <linux/slab.h>
 #include <media/media-entity.h>
 #include <media/v4l2-dev.h>
@@ -29,6 +31,41 @@
  * Helper functions
  */
 
+static bool video_has_contiguous_planes(u32 pixelformat)
+{
+	switch (pixelformat) {
+	case V4L2_PIX_FMT_NV12:
+	case V4L2_PIX_FMT_NV21:
+	case V4L2_PIX_FMT_NV16:
+	case V4L2_PIX_FMT_NV61:
+		return true;
+	default:
+		return false;
+	}
+}
+
+static unsigned int video_bpl_alignment(const struct camss_video *video,
+					const struct camss_format_info *f,
+					unsigned int height)
+{
+	unsigned int alignment = video->bpl_alignment;
+	unsigned int plane = video->plane_alignment;
+	unsigned int plane_bpl;
+
+	if (!alignment)
+		alignment = camss_format_get_bpl_alignment(f);
+
+	/* Chroma follows Y without a gap. Align stride * height so that the
+	 * chroma write master can address the start of its plane exactly.
+	 */
+	if (!plane || !video_has_contiguous_planes(f->pixelformat))
+		return alignment;
+
+	plane_bpl = plane / gcd(plane, height);
+
+	return lcm(alignment, plane_bpl);
+}
+
 /*
  * video_mbus_to_pix_mp - Convert v4l2_mbus_framefmt to v4l2_pix_format_mplane
  * @mbus: v4l2_mbus_framefmt format (input)
@@ -47,9 +84,6 @@ static int video_mbus_to_pix_mp(const struct v4l2_mbus_framefmt *mbus,
 {
 	unsigned int i;
 	u32 bytesperline;
-
-	if (!alignment)
-		alignment = camss_format_get_bpl_alignment(f);
 
 	memset(pix, 0, sizeof(*pix));
 	v4l2_fill_pix_format_mplane(pix, mbus);
@@ -90,6 +124,7 @@ static int video_get_subdev_format(struct camss_video *video,
 	struct v4l2_subdev_format fmt = {
 		.which = V4L2_SUBDEV_FORMAT_ACTIVE,
 	};
+	const struct camss_format_info *fi;
 	struct v4l2_subdev *subdev;
 	u32 pad;
 	int ret;
@@ -110,9 +145,10 @@ static int video_get_subdev_format(struct camss_video *video,
 		return ret;
 
 	format->type = video->type;
+	fi = &video->formats[ret];
 
-	return video_mbus_to_pix_mp(&fmt.format, &format->fmt.pix_mp,
-				    &video->formats[ret], video->bpl_alignment);
+	return video_mbus_to_pix_mp(&fmt.format, &format->fmt.pix_mp, fi,
+				    video_bpl_alignment(video, fi, fmt.format.height));
 }
 
 /* -----------------------------------------------------------------------------
@@ -164,6 +200,9 @@ static int video_buf_init(struct vb2_buffer *vb)
 			return -EFAULT;
 
 		buffer->addr[i] = sg_dma_address(sgt->sgl);
+		if (video->plane_alignment &&
+		    !IS_ALIGNED(buffer->addr[i], video->plane_alignment))
+			return -EINVAL;
 	}
 
 	if (format->pixelformat == V4L2_PIX_FMT_NV12 ||
@@ -615,10 +654,8 @@ static int __video_try_fmt(struct camss_video *video, struct v4l2_format *f)
 
 	fi = &video->formats[j];
 	width = pix_mp->width;
-	height = pix_mp->height;
-
-	if (!alignment)
-		alignment = camss_format_get_bpl_alignment(fi);
+	height = clamp_t(u32, pix_mp->height, 1, CAMSS_FRAME_MAX_HEIGHT_RDI);
+	alignment = video_bpl_alignment(video, fi, height);
 
 	memset(pix_mp, 0, sizeof(*pix_mp));
 
