@@ -327,13 +327,15 @@ static void vfe_setup_chroma_downscale_nv12(struct vfe_device *vfe, u32 w, u32 h
 
 /*
  * IFE 780: Q10 gain held in bits 31:17, its demosaic needs the black level gone.
- * No AWB engine here, so the per-channel gains are fixed; ov32d40 under white
- * LED light measures R/G = 1.20 and B/G = 1.14, which removes the green cast.
+ * No AWB engine here, so the per-channel gains are fixed.  ov32d40 under white
+ * LED light measures R/G = 1.20, B/G = 1.14 in the display (gamma) domain;
+ * this gain sits ahead of the gamma LUT, so apply the linear-domain value
+ * 1.20^2.2 = 1.4935 and 1.14^2.2 = 1.3341 to reach the same look.
  */
 const struct vfe_pp_desc vfe_pp_desc_780 = {
-	.wb_gain_g = 0x400 << 17,	/* 1.00 */
-	.wb_gain_b = 0x48f << 17,	/* 1.14 */
-	.wb_gain_r = 0x4cd << 17,	/* 1.20 */
+	.wb_gain_g = 0x400 << 17,	/* 1.000 */
+	.wb_gain_b = 0x556 << 17,	/* 1.334 */
+	.wb_gain_r = 0x5f9 << 17,	/* 1.493 */
 	.demux_bls = true,
 };
 
